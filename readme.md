@@ -4,10 +4,9 @@ https://games.h4ks.com
 
 Showroom for shitty vibed projects. Synced to github for easy access and collaboration.
 
-## User data API
+## Saving data in games
 
-Projects get per-user storage and a Logto login at `/<project>/__api`. See
-[docs/rows-api.md](docs/rows-api.md).
+Games can know who is playing and save data for each player. See [docs/game-data.md](docs/game-data.md).
 
 ## API
 ```sh

@@ -1,4 +1,3 @@
-import mimetypes
 import os
 
 from fastapi import HTTPException
@@ -11,14 +10,14 @@ from starlette.responses import Response as StarletteResponse
 
 from app import github
 from app.database import get_db
+from app.login import silent_login
 from app.project_naming import extract_subdomain
 from app.project_naming import find_project_by_name_case_insensitive
 from app.project_naming import get_host_from_headers
 from app.project_naming import sanitize_project_name
 from app.settings import settings
 
-# Never served from a project's files: these belong to the platform itself.
-RESERVED_PREFIXES = ("__api/", "__auth/")
+RESERVED_FOLDERS = ("__api", "__auth")
 
 
 class SubdomainStaticFiles(staticfiles.StaticFiles):
@@ -30,7 +29,7 @@ class SubdomainStaticFiles(staticfiles.StaticFiles):
     async def get_response(self, path: str, scope) -> StarletteResponse:
         """Override to check for subdomain games first."""
 
-        if path.startswith(RESERVED_PREFIXES):
+        if path.split("/")[0] in RESERVED_FOLDERS:
             raise HTTPException(status_code=404, detail="Not found")
 
         if settings.ENABLE_SUBDOMAINS:
@@ -45,6 +44,10 @@ class SubdomainStaticFiles(staticfiles.StaticFiles):
                         game = find_project_by_name_case_insensitive(db, subdomain)
 
                         if game:
+                            login_redirect = silent_login(request, db)
+                            if login_redirect:
+                                return login_redirect
+
                             # Try serving the requested path first
                             requested_path = "index.html" if not path or path == "." else path
                             try:
@@ -66,10 +69,10 @@ class SubdomainStaticFiles(staticfiles.StaticFiles):
                                         detail=f"File '{requested_path}' not found in project '{subdomain}'",
                                     )
 
-                            # Update the number of opens for the game.
-                            game.num_opens += 1
-                            flag_modified(game, "num_opens")
-                            db.commit()
+                            if media_type == "text/html":
+                                game.num_opens += 1
+                                flag_modified(game, "num_opens")
+                                db.commit()
                             return Response(content, media_type=media_type)
 
                         # If project not found, return detailed 404

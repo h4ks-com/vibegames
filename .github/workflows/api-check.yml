@@ -36,3 +36,6 @@ jobs:
 
       - name: Run full check
         run: make check-full
+
+      - name: Run tests
+        run: cd api && poetry run pytest

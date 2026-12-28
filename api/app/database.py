@@ -8,7 +8,7 @@ from sqlalchemy.orm import sessionmaker
 from app.settings import settings
 
 # Use future=True to adopt the SQLAlchemy 2.0 style.
-engine = create_engine(settings.DB_PATH, future=True, echo=True)
+engine = create_engine(settings.DB_PATH, future=True, echo=settings.DEBUG)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, future=True)
 
 
