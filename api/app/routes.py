@@ -19,6 +19,7 @@ from fastapi.responses import JSONResponse
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
 from pydantic import ValidationError
+from sqlalchemy import delete
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -27,9 +28,12 @@ from app import github
 from app import thumbs
 from app.auth import get_api_key
 from app.database import get_db
+from app.models import Document
 from app.models import Game
+from app.project_naming import encode_address
 from app.project_naming import find_project_by_name_case_insensitive
 from app.project_naming import sanitize_project_name
+from app.project_naming import subdomain_url
 from app.settings import settings
 
 router = APIRouter()
@@ -59,6 +63,7 @@ def reset_db(
     names = github.get_projects()
     # Truncate the database.
     db.query(Game).delete()
+    db.execute(delete(Document).where(Document.game.not_in(names)))
     db.commit()
     # Recreate the database entries.
     for name in names:
@@ -204,7 +209,7 @@ def upload_file(
             "status": "success",
             "html_path": html_path,
             "thumb_url": thumb_url,
-            "subdomain_url": f"https://{sanitized_name}.{settings.BASE_DOMAIN}",
+            "subdomain_url": subdomain_url(sanitized_name),
             "github_url": github.get_file_url(sanitized_name, file_path),
         }
     )
@@ -329,6 +334,14 @@ def update_ai_project(
     )
 
 
+def redirect_to_subdomain(request: Request, game: Game, file_path: str = "") -> RedirectResponse | None:
+    """Games share one address under /game/, so we send players to the subdomain that only this game uses."""
+    game_url = subdomain_url(game.project)
+    if game_url is None:
+        return None
+    return RedirectResponse(f"{game_url}{encode_address(file_path, request)}")
+
+
 @games_router.get("/{project}/")
 def get_game_html(
     project: str,
@@ -347,6 +360,10 @@ def get_game_html(
         raise HTTPException(
             status_code=404, detail=f"Game project '{project}' (sanitized: '{sanitized_project}') not found"
         )
+
+    redirect = redirect_to_subdomain(request, game)
+    if redirect:
+        return redirect
 
     try:
         content = github.get_file_content(game.project)
@@ -379,6 +396,7 @@ def redicrect_to_game_html(
 
 @games_router.get("/{project}/{file_path:path}")
 def get_raw_file(
+    request: Request,
     project: str,
     file_path: str,
     db: Session = Depends(get_db),
@@ -394,6 +412,10 @@ def get_raw_file(
         raise HTTPException(
             status_code=404, detail=f"Game project '{project}' (sanitized: '{sanitized_project}') not found"
         )
+
+    redirect = redirect_to_subdomain(request, game, file_path)
+    if redirect:
+        return redirect
 
     try:
         content = github.get_raw_file_content(game.project, file_path)
@@ -439,10 +461,7 @@ def list_games(
 
         # Generate both path and subdomain URLs
         path_url = f"{settings.APP_URL}{html_path}"
-        subdomain_url = None
-        if settings.ENABLE_SUBDOMAINS:
-            sanitized_name = sanitize_project_name(game.project)
-            subdomain_url = f"https://{sanitized_name}.{settings.BASE_DOMAIN}/"
+        game_url = subdomain_url(game.project)
 
         thumb_url = thumbs.get_thumb_url(path_url)
 
@@ -457,8 +476,8 @@ def list_games(
             "thumb_url": thumb_url,
         }
 
-        if subdomain_url:
-            result["subdomain_url"] = subdomain_url
+        if game_url:
+            result["subdomain_url"] = game_url
 
         results.append(result)
     return results
@@ -487,6 +506,7 @@ def delete_project(
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
+    db.execute(delete(Document).where(Document.game == game.project))
     db.delete(game)
     db.commit()
     return {"status": "success"}

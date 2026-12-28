@@ -1,8 +1,14 @@
 import re
+from urllib.parse import quote
+from urllib.parse import urlsplit
 
+from fastapi import Request
 from sqlalchemy.orm import Session
 
 from app.models import Game
+from app.settings import settings
+
+MAX_SUBDOMAIN_LENGTH = 63
 
 
 def sanitize_project_name(project_name: str) -> str:
@@ -38,6 +44,26 @@ def extract_subdomain(host: str, base_domain: str) -> str | None:
         return subdomain
 
     return None
+
+
+def game_origin(subdomain: str) -> str:
+    app_url = urlsplit(settings.APP_URL)
+    port = f":{app_url.port}" if app_url.port else ""
+    return f"{app_url.scheme}://{subdomain}.{settings.BASE_DOMAIN}{port}"
+
+
+def subdomain_url(project_name: str) -> str | None:
+    subdomain = sanitize_project_name(project_name)
+    if not settings.ENABLE_SUBDOMAINS or len(subdomain) > MAX_SUBDOMAIN_LENGTH:
+        return None
+    return f"{game_origin(subdomain)}/"
+
+
+def encode_address(path: str, request: Request) -> str:
+    # We get the path decoded, and request.url cuts it at a # or ?, so we encode it again and read the raw query.
+    encoded_path = quote(path, safe="/:@!$&'()*+,;=")
+    query = request.scope["query_string"].decode("latin-1")
+    return f"{encoded_path}?{query}" if query else encoded_path
 
 
 def get_host_from_headers(headers: dict[str, str | list[str]]) -> str | None:
