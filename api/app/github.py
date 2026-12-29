@@ -7,6 +7,8 @@ import requests
 
 from app.settings import settings
 
+RAW_FILE = "application/vnd.github.raw+json"
+
 
 class GithubFileNotFoundError(Exception):
     """Custom exception for file not found in GitHub repository."""
@@ -81,7 +83,7 @@ def get_file_content(project: str, path: str | None = None) -> str:
     base_url = f"{base_url}/{path}"
     resp = requests.get(
         base_url,
-        headers={"Authorization": f"token {settings.GITHUB_API_TOKEN}", "Accept": "application/vnd.github.raw+json"},
+        headers={"Authorization": f"token {settings.GITHUB_API_TOKEN}", "Accept": RAW_FILE},
     )
     if resp.status_code == 200:
         return resp.text
@@ -119,40 +121,22 @@ def get_raw_file_content(project: str, path: str | None = None) -> bytes:
 
 
 def get_file_content_with_type(project: str, path: str | None = None) -> tuple[bytes, str]:
-    """Fetch a file via GitHub's download_url and return (content, content_type).
-
-    Uses raw.githubusercontent.com which provides accurate Content-Type
-    headers, falling back to mimetypes.guess_type() if the header is missing.
-    """
+    """Fetch the latest version of a file and return (content, content_type)."""
     path = path or "index.html"
     api_url = _get_file_api_url(project, path)
 
-    headers = {"Authorization": f"token {settings.GITHUB_API_TOKEN}"}
+    headers = {"Authorization": f"token {settings.GITHUB_API_TOKEN}", "Accept": RAW_FILE}
     resp = requests.get(api_url, headers=headers, timeout=10)
     if resp.status_code == 404:
         raise GithubFileNotFoundError(f"File not found: {api_url}")
     resp.raise_for_status()
-
-    json_data = resp.json()
-    if isinstance(json_data, list):
+    # GitHub answers with a plain JSON listing when the path is a directory.
+    if not resp.headers.get("Content-Type", "").startswith(RAW_FILE):
         raise GithubFileNotFoundError(f"Path is a directory, not a file: {api_url}")
-    download_url = json_data.get("download_url")
-    if not download_url:
-        raise GithubFileNotFoundError(f"No download URL for file: {api_url}")
-
-    # Fetch from the download URL — raw.githubusercontent.com sets correct Content-Type
-    dl_resp = requests.get(download_url, headers={"Authorization": f"token {settings.GITHUB_API_TOKEN}"}, timeout=10)
-    dl_resp.raise_for_status()
 
     guessed_mimetype, _ = mimetypes.guess_type(path)
-    if guessed_mimetype:
-        return dl_resp.content, guessed_mimetype
-
-    content_type = dl_resp.headers.get("Content-Type", "")
-    if ";" in content_type:
-        content_type = content_type.split(";")[0].strip()
-
-    return dl_resp.content, content_type or "application/octet-stream"
+    fallback = "application/octet-stream" if b"\0" in resp.content else "text/plain"
+    return resp.content, guessed_mimetype or fallback
 
 
 def get_file_url(project: str, path: str | None = None) -> str:
